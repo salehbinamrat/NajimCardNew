@@ -40,7 +40,7 @@ public partial class PrintingView
         page.Children.Add(warning);
     }
 
-    private static Task RenderDocumentPdfOnStaAsync(Func<FixedDocument> buildDocument,
+    internal static Task RenderDocumentPdfOnStaAsync(Func<FixedDocument> buildDocument,
         string path)
     {
         var completion=new TaskCompletionSource(
