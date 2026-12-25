@@ -80,6 +80,34 @@ public sealed partial class VoucherStore
         }
     }
 
+    /// <summary>Saved designs only; no voucher, RouterOS or credential lookup.</summary>
+    public IReadOnlyList<VoucherPackagePreset> ListRadiusPrintPresets()
+    {
+        using var db=Open();
+        EnsurePackagePresetsSchema(db);
+        using var cmd=db.CreateCommand();
+        cmd.CommandText="SELECT router_key,service,profile,customer,json FROM card_package_presets ORDER BY profile,router_key,service,customer LIMIT 5001";
+        using var reader=cmd.ExecuteReader();
+        var items=new List<VoucherPackagePreset>();
+        while(reader.Read())
+        {
+            if(items.Count>=5000)throw new InvalidDataException("عدد القوالب المحفوظة يتجاوز الحد الآمن.");
+            var raw=reader.GetString(4);
+            if(raw.Length>12000)throw new InvalidDataException("إعدادات الباقة تتجاوز الحد الآمن.");
+            try
+            {
+                var preset=(JsonSerializer.Deserialize<VoucherPackagePreset>(raw) ??
+                    throw new InvalidDataException("إعدادات الباقة فارغة.")).Validate();
+                if(preset.RouterKey!=reader.GetString(0) || preset.Service!=reader.GetString(1) ||
+                    preset.Profile!=reader.GetString(2) || preset.Customer!=reader.GetString(3))
+                    throw new InvalidDataException("مفتاح إعدادات الباقة لا يطابق القالب المحفوظ.");
+                items.Add(preset);
+            }
+            catch(JsonException ex){throw new InvalidDataException("إعدادات الباقة تالفة ولم تُعدّل.",ex);}
+        }
+        return items.AsReadOnly();
+    }
+
     private static void EnsurePackagePresetsSchema(SqliteConnection db)
     {
         using var cmd=db.CreateCommand();

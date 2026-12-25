@@ -290,7 +290,6 @@ public partial class PrintingView : UserControl
                 throw new ArgumentException("أدخل أبعادا صحيحة بالملليمتر.");
             return n;
         }
-        static double Dip(double mm)=>mm*96d/25.4;
         CardPrintOptions Options()
         {
             var modes=new[]{"left_to_right","right_to_left","snake","column_left","column_right"};
@@ -347,160 +346,6 @@ public partial class PrintingView : UserControl
         foreach(var choice in new[]{paper,orientation,order,batchSelector})
             choice.SelectionChanged+=(_,_)=>Clear();
 
-        static FixedDocument MakeDocument(IReadOnlyList<Voucher> cards,
-            CardPrintOptions opts,VoucherCardAppearance appearance,bool previewOnly=false)
-        {
-            var plan=CardPrintLayoutPlanner.Calculate(opts,cards.Count);
-            var doc=new FixedDocument();
-            Brush fill=(Brush)new BrushConverter().ConvertFromInvariantString(appearance.BackgroundColor)!;
-            bool hasArtwork=false;
-            if(!string.IsNullOrWhiteSpace(appearance.TemplateImagePath))
-            {
-                if(!File.Exists(appearance.TemplateImagePath))
-                    throw new FileNotFoundException(
-                        "صورة قالب الكرت المحفوظة غير موجودة؛ لن يتم طباعة قالب مختلف بصمت.",
-                        appearance.TemplateImagePath);
-                try
-                {
-                    var bitmap=new BitmapImage();
-                    bitmap.BeginInit();
-                    bitmap.CacheOption=BitmapCacheOption.OnLoad;
-                    bitmap.UriSource=new Uri(appearance.TemplateImagePath,UriKind.Absolute);
-                    bitmap.EndInit();
-                    bitmap.Freeze();
-                    fill=new ImageBrush(bitmap){Stretch=Stretch.Fill};
-                    hasArtwork=true;
-                }
-                catch(Exception ex) when(ex is IOException or NotSupportedException
-                    or InvalidOperationException or ArgumentException
-                    or FormatException or UnauthorizedAccessException
-                    or System.Runtime.InteropServices.COMException)
-                {
-                    throw new InvalidDataException("تعذر فك صورة القالب المحفوظة؛ لن تُطبع دفعة بتصميم خاطئ.",ex);
-                }
-            }
-            bool builtinArtwork=NajmNetCardArtwork.IsDefault(
-                appearance.NetworkTitle,appearance.TemplateImagePath,
-                appearance.BackgroundColor);
-            if(builtinArtwork)hasArtwork=true;
-            var ink=(Brush)new BrushConverter().ConvertFromInvariantString(appearance.EffectiveElementColor)!;
-            var numberInk=(Brush)new BrushConverter().ConvertFromInvariantString(appearance.UsernameColor)!;
-            var borderInk=(Brush)new BrushConverter().ConvertFromInvariantString(appearance.BorderColor)!;
-            var family=new FontFamily(appearance.FontFamily);
-            var slotsByPage=plan.Slots.ToLookup(slot=>slot.PageIndex);
-            for(int pageNo=0;pageNo<plan.PdfPages;pageNo++)
-            {
-                var page=new FixedPage
-                {
-                    Width=Dip(plan.PageWidthMm),Height=Dip(plan.PageHeightMm),Background=Brushes.White
-                };
-                foreach(var slot in slotsByPage[pageNo])
-                {
-                    var card=cards[slot.VoucherIndex];
-                    // Use the identical normalized element positions in preview and print.
-                    // Every visible caption, credential and QR has its own transparent layer.
-                    var positioned=new CardElementPanel
-                    {
-                        FlowDirection=FlowDirection.LeftToRight,ClipToBounds=true
-                    };
-                    // Preserve fully transparent overlays for every text layer.
-                    // A template image must remain visible through the text.
-                    UIElement Layer(TextBlock text)=>text;
-                    void AddText(string value,CardElementPosition pos,double size,
-                        bool enabled=true,bool credential=false,bool usernameCredential=false)
-                    {
-                        if(!enabled || string.IsNullOrWhiteSpace(value))return;
-                        var line=new TextBlock
-                        {
-                            Text=value,FontFamily=family,
-                            Tag=credential?VoucherPdfExporter.CopyableCredentialTag:null,
-                            FontWeight=credential?FontWeights.ExtraBold:FontWeights.Bold,FontSize=size,
-                            Foreground=credential?numberInk:ink,TextAlignment=TextAlignment.Center,
-                            FlowDirection=FlowDirection.LeftToRight,
-                            TextTrimming=TextTrimming.CharacterEllipsis,
-                            Background=Brushes.Transparent
-                        };
-                        if(credential)
-                        {
-                            var plate=CardCredentialPlate.Build(line,opts.CardWidthMm,opts.CardHeightMm);
-                            if(usernameCredential)
-                                CardCredentialPlate.ApplyNumberBacking(plate,appearance,hasArtwork);
-                            positioned.Add(plate,pos);
-                        }
-                        else positioned.Add(Layer(line),pos);
-                    }
-                    AddText(appearance.NetworkTitle,
-                        appearance.TitlePosition??CardElementPanel.DefaultTitle,
-                        10*appearance.TitleScale*appearance.ElementScale,appearance.ShowTitle);
-                    AddText(card.Username,appearance.CredentialsPosition??
-                        CardElementPanel.DefaultCredentials,appearance.UsernameFontSize,
-                        credential:true,usernameCredential:true);
-                    AddText(card.Password,appearance.PasswordPosition??
-                        CardElementPanel.PasswordBelow(appearance.CredentialsPosition),
-                        appearance.UsernameFontSize,appearance.ShowPassword,credential:true);
-                    AddText(card.Profile+" · "+card.Service,appearance.ProfilePosition??
-                        CardElementPanel.DefaultProfile,9*appearance.ProfileScale*appearance.ElementScale,
-                        appearance.ShowProfile);
-                    AddText(appearance.CapacityText,appearance.CapacityPosition??
-                        new CardElementPosition(0.96,0.24),9*appearance.ElementScale,
-                        appearance.ShowCapacity);
-                    AddText(appearance.PhoneText,appearance.PhonePosition??
-                        new CardElementPosition(0.02,0.98),9*appearance.ElementScale,
-                        appearance.ShowPhone);
-                    AddText(card.CreatedAt.ToString("HH:mm",CultureInfo.InvariantCulture),
-                        appearance.TimePosition??new CardElementPosition(0.94,0.76),
-                        9*appearance.ElementScale,appearance.ShowTime);
-                    AddText(card.CreatedAt.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture),
-                        appearance.DatePosition??new CardElementPosition(0.98,0.98),
-                        9*appearance.ElementScale,appearance.ShowDate);
-                    AddText((slot.VoucherIndex+1).ToString("D4",CultureInfo.InvariantCulture),
-                        appearance.SequencePosition??new CardElementPosition(0.08,0.57),
-                        9*appearance.ElementScale,appearance.ShowSequence);
-                    AddText(card.Service,appearance.RoutePosition??
-                        new CardElementPosition(0.08,0.13),9*appearance.ElementScale,appearance.ShowRoute);
-                    if(appearance.ShowQr)
-                    {
-                        var qr=new Image
-                        {
-                            Source=CardQrRenderer.Render(card.Username),
-                            Width=appearance.QrSize,Height=appearance.QrSize,
-                            Stretch=Stretch.Uniform
-                        };
-                        positioned.Add(qr,appearance.QrPosition??
-                            new CardElementPosition(0.85,0.45));
-                    }
-                    FrameworkElement cardContent=positioned;
-                    if(builtinArtwork)
-                    {
-                        var withArtwork=new Grid
-                        {
-                            Width=Dip(opts.CardWidthMm),Height=Dip(opts.CardHeightMm),
-                            ClipToBounds=true
-                        };
-                        withArtwork.Children.Add(NajmNetCardArtwork.Create(
-                            Dip(opts.CardWidthMm),Dip(opts.CardHeightMm)));
-                        withArtwork.Children.Add(positioned);
-                        cardContent=withArtwork;
-                    }
-                    var cardBorder=new Border
-                    {
-                        Width=Dip(opts.CardWidthMm),Height=Dip(opts.CardHeightMm),
-                        BorderBrush=borderInk,BorderThickness=new Thickness(appearance.BorderWidth),
-                        Background=fill,ClipToBounds=true,Child=cardContent
-                    };
-                    FixedPage.SetLeft(cardBorder,Dip(slot.LeftMm));
-                    FixedPage.SetTop(cardBorder,Dip(slot.TopMm));
-                    page.Children.Add(cardBorder);
-                    if(previewOnly)
-                        AddDraftWatermark(page,Dip(opts.CardWidthMm),
-                            Dip(opts.CardHeightMm),Dip(slot.LeftMm),Dip(slot.TopMm));
-                }
-                var pageContent=new PageContent();
-                ((System.Windows.Markup.IAddChild)pageContent).AddChild(page);
-                doc.Pages.Add(pageContent);
-            }
-            return doc;
-        }
 
         _renderPdfAsync=(cards,appearance,options,path)=>
             RenderDocumentPdfOnStaAsync(
@@ -645,4 +490,161 @@ public partial class PrintingView : UserControl
         previewButton.Click+=(_,_)=>Prepare();
         printButton.Click+=(_,_)=>Print();
     }
+
+    internal static FixedDocument MakeDocument(IReadOnlyList<Voucher> cards,
+        CardPrintOptions opts,VoucherCardAppearance appearance,bool previewOnly=false)
+    {
+        static double Dip(double mm)=>mm*96d/25.4;
+        var plan=CardPrintLayoutPlanner.Calculate(opts,cards.Count);
+        var doc=new FixedDocument();
+        Brush fill=(Brush)new BrushConverter().ConvertFromInvariantString(appearance.BackgroundColor)!;
+        bool hasArtwork=false;
+        if(!string.IsNullOrWhiteSpace(appearance.TemplateImagePath))
+        {
+            if(!File.Exists(appearance.TemplateImagePath))
+                throw new FileNotFoundException(
+                    "صورة قالب الكرت المحفوظة غير موجودة؛ لن يتم طباعة قالب مختلف بصمت.",
+                    appearance.TemplateImagePath);
+            try
+            {
+                var bitmap=new BitmapImage();
+                bitmap.BeginInit();
+                bitmap.CacheOption=BitmapCacheOption.OnLoad;
+                bitmap.UriSource=new Uri(appearance.TemplateImagePath,UriKind.Absolute);
+                bitmap.EndInit();
+                bitmap.Freeze();
+                fill=new ImageBrush(bitmap){Stretch=Stretch.Fill};
+                hasArtwork=true;
+            }
+            catch(Exception ex) when(ex is IOException or NotSupportedException
+                or InvalidOperationException or ArgumentException
+                or FormatException or UnauthorizedAccessException
+                or System.Runtime.InteropServices.COMException)
+            {
+                throw new InvalidDataException("تعذر فك صورة القالب المحفوظة؛ لن تُطبع دفعة بتصميم خاطئ.",ex);
+            }
+        }
+        bool builtinArtwork=NajmNetCardArtwork.IsDefault(
+            appearance.NetworkTitle,appearance.TemplateImagePath,
+            appearance.BackgroundColor);
+        if(builtinArtwork)hasArtwork=true;
+        var ink=(Brush)new BrushConverter().ConvertFromInvariantString(appearance.EffectiveElementColor)!;
+        var numberInk=(Brush)new BrushConverter().ConvertFromInvariantString(appearance.UsernameColor)!;
+        var borderInk=(Brush)new BrushConverter().ConvertFromInvariantString(appearance.BorderColor)!;
+        var family=new FontFamily(appearance.FontFamily);
+        var slotsByPage=plan.Slots.ToLookup(slot=>slot.PageIndex);
+        for(int pageNo=0;pageNo<plan.PdfPages;pageNo++)
+        {
+            var page=new FixedPage
+            {
+                Width=Dip(plan.PageWidthMm),Height=Dip(plan.PageHeightMm),Background=Brushes.White
+            };
+            foreach(var slot in slotsByPage[pageNo])
+            {
+                var card=cards[slot.VoucherIndex];
+                // Use the identical normalized element positions in preview and print.
+                // Every visible caption, credential and QR has its own transparent layer.
+                var positioned=new CardElementPanel
+                {
+                    FlowDirection=FlowDirection.LeftToRight,ClipToBounds=true
+                };
+                // Preserve fully transparent overlays for every text layer.
+                // A template image must remain visible through the text.
+                UIElement Layer(TextBlock text)=>text;
+                void AddText(string value,CardElementPosition pos,double size,
+                    bool enabled=true,bool credential=false,bool usernameCredential=false)
+                {
+                    if(!enabled || string.IsNullOrWhiteSpace(value))return;
+                    var line=new TextBlock
+                    {
+                        Text=value,FontFamily=family,
+                        Tag=credential?VoucherPdfExporter.CopyableCredentialTag:null,
+                        FontWeight=credential?FontWeights.ExtraBold:FontWeights.Bold,FontSize=size,
+                        Foreground=credential?numberInk:ink,TextAlignment=TextAlignment.Center,
+                        FlowDirection=FlowDirection.LeftToRight,
+                        TextTrimming=TextTrimming.CharacterEllipsis,
+                        Background=Brushes.Transparent
+                    };
+                    if(credential)
+                    {
+                        var plate=CardCredentialPlate.Build(line,opts.CardWidthMm,opts.CardHeightMm);
+                        if(usernameCredential)
+                            CardCredentialPlate.ApplyNumberBacking(plate,appearance,hasArtwork);
+                        positioned.Add(plate,pos);
+                    }
+                    else positioned.Add(Layer(line),pos);
+                }
+                AddText(appearance.NetworkTitle,
+                    appearance.TitlePosition??CardElementPanel.DefaultTitle,
+                    10*appearance.TitleScale*appearance.ElementScale,appearance.ShowTitle);
+                AddText(card.Username,appearance.CredentialsPosition??
+                    CardElementPanel.DefaultCredentials,appearance.UsernameFontSize,
+                    credential:true,usernameCredential:true);
+                AddText(card.Password,appearance.PasswordPosition??
+                    CardElementPanel.PasswordBelow(appearance.CredentialsPosition),
+                    appearance.UsernameFontSize,appearance.ShowPassword,credential:true);
+                AddText(card.Profile+" · "+card.Service,appearance.ProfilePosition??
+                    CardElementPanel.DefaultProfile,9*appearance.ProfileScale*appearance.ElementScale,
+                    appearance.ShowProfile);
+                AddText(appearance.CapacityText,appearance.CapacityPosition??
+                    new CardElementPosition(0.96,0.24),9*appearance.ElementScale,
+                    appearance.ShowCapacity);
+                AddText(appearance.PhoneText,appearance.PhonePosition??
+                    new CardElementPosition(0.02,0.98),9*appearance.ElementScale,
+                    appearance.ShowPhone);
+                AddText(card.CreatedAt.ToString("HH:mm",CultureInfo.InvariantCulture),
+                    appearance.TimePosition??new CardElementPosition(0.94,0.76),
+                    9*appearance.ElementScale,appearance.ShowTime);
+                AddText(card.CreatedAt.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture),
+                    appearance.DatePosition??new CardElementPosition(0.98,0.98),
+                    9*appearance.ElementScale,appearance.ShowDate);
+                AddText((slot.VoucherIndex+1).ToString("D4",CultureInfo.InvariantCulture),
+                    appearance.SequencePosition??new CardElementPosition(0.08,0.57),
+                    9*appearance.ElementScale,appearance.ShowSequence);
+                AddText(card.Service,appearance.RoutePosition??
+                    new CardElementPosition(0.08,0.13),9*appearance.ElementScale,appearance.ShowRoute);
+                if(appearance.ShowQr)
+                {
+                    var qr=new Image
+                    {
+                        Source=CardQrRenderer.Render(card.Username),
+                        Width=appearance.QrSize,Height=appearance.QrSize,
+                        Stretch=Stretch.Uniform
+                    };
+                    positioned.Add(qr,appearance.QrPosition??
+                        new CardElementPosition(0.85,0.45));
+                }
+                FrameworkElement cardContent=positioned;
+                if(builtinArtwork)
+                {
+                    var withArtwork=new Grid
+                    {
+                        Width=Dip(opts.CardWidthMm),Height=Dip(opts.CardHeightMm),
+                        ClipToBounds=true
+                    };
+                    withArtwork.Children.Add(NajmNetCardArtwork.Create(
+                        Dip(opts.CardWidthMm),Dip(opts.CardHeightMm)));
+                    withArtwork.Children.Add(positioned);
+                    cardContent=withArtwork;
+                }
+                var cardBorder=new Border
+                {
+                    Width=Dip(opts.CardWidthMm),Height=Dip(opts.CardHeightMm),
+                    BorderBrush=borderInk,BorderThickness=new Thickness(appearance.BorderWidth),
+                    Background=fill,ClipToBounds=true,Child=cardContent
+                };
+                FixedPage.SetLeft(cardBorder,Dip(slot.LeftMm));
+                FixedPage.SetTop(cardBorder,Dip(slot.TopMm));
+                page.Children.Add(cardBorder);
+                if(previewOnly)
+                    AddDraftWatermark(page,Dip(opts.CardWidthMm),
+                        Dip(opts.CardHeightMm),Dip(slot.LeftMm),Dip(slot.TopMm));
+            }
+            var pageContent=new PageContent();
+            ((System.Windows.Markup.IAddChild)pageContent).AddChild(page);
+            doc.Pages.Add(pageContent);
+        }
+        return doc;
+    }
+
 }

@@ -205,6 +205,14 @@ public sealed class VoucherWorkspaceView : UserControl
         var statusRow = new DockPanel();
         DockPanel.SetDock(history, Dock.Left);
         statusRow.Children.Add(history);
+        var radiusPrint=PageUi.Button("استيراد كروت راديوس",false);
+        radiusPrint.MinHeight=24;radiusPrint.FontSize=11;
+        radiusPrint.Padding=new Thickness(7,2,7,2);radiusPrint.Margin=new Thickness(4,2,4,2);
+        radiusPrint.Click+=async(_,_)=>
+        {
+            if(!_busy && Window.GetWindow(this) is MainWindow main)await main.OpenRadiusPrintImportAsync();
+        };
+        DockPanel.SetDock(radiusPrint,Dock.Left);statusRow.Children.Add(radiusPrint);
         statusRow.Children.Add(status);
         footer.Children.Add(statusRow);
         var buttonsGrid=new UniformGrid{Columns=6,Margin=new Thickness(2,0,2,3)};
@@ -241,7 +249,7 @@ public sealed class VoucherWorkspaceView : UserControl
             _busy=true;
             foreach(var btn in actions)btn.IsEnabled=false;
             foreach(var btn in tabButtons.Values)btn.IsEnabled=false;
-            creator.IsEnabled=history.IsEnabled=false;
+            creator.IsEnabled=history.IsEnabled=false;radiusPrint.IsEnabled=false;
             try{await work();}
             catch(Exception ex){status.Text="تعذر تنفيذ العملية: "+ex.Message;}
             finally
@@ -249,7 +257,7 @@ public sealed class VoucherWorkspaceView : UserControl
                 _busy=false;
                 foreach(var btn in actions)btn.IsEnabled=true;
                 foreach(var btn in tabButtons.Values)btn.IsEnabled=true;
-                creator.IsEnabled=history.IsEnabled=true;
+                creator.IsEnabled=history.IsEnabled=true;radiusPrint.IsEnabled=true;
             }
         }
         async Task WithCardProgressAsync(string operation,Func<Action<string>,Task> work)

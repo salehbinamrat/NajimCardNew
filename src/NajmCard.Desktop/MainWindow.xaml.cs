@@ -91,7 +91,7 @@ public partial class MainWindow : Window
         {
             LicenseNotice.Text="تعذر التحقق من بصمة Windows أو سجل التجربة. "+
                 "لم تُفعّل التجربة. تحقق من صلاحيات الجهاز.";
-            TrialButton.IsEnabled=ConnectButton.IsEnabled=false;
+            TrialButton.IsEnabled=ConnectButton.IsEnabled=false;RadiusPrintButton.IsEnabled=false;
         }
         _pages = BuildPages();
         NavList.ItemsSource = _pages;
@@ -335,6 +335,7 @@ public partial class MainWindow : Window
     {
         if(string.IsNullOrEmpty(_storedPaidCode)||_paidLicense is null||_licenseGate is null)return;
         ConnectButton.IsEnabled=TrialButton.IsEnabled=ActivateLicenseButton.IsEnabled=false;
+        RadiusPrintButton.IsEnabled=false;
         PaidLicenseEntry.Visibility=Visibility.Collapsed;
         LicenseNotice.Text="جار استعادة الترخيص المحفوظ...";
         try
@@ -355,7 +356,7 @@ public partial class MainWindow : Window
             LicenseNotice.Text="تعذر استعادة الترخيص المحفوظ. تحقق من صلاحيات Windows ثم أعد الاتصال.";
             PaidLicenseEntry.Visibility=Visibility.Visible;
         }
-        finally {ConnectButton.IsEnabled=ActivateLicenseButton.IsEnabled=true;}
+        finally {ConnectButton.IsEnabled=ActivateLicenseButton.IsEnabled=true;RadiusPrintButton.IsEnabled=true;}
     }
 
     private void ShowActivePaidLicense(LicenseCheck current)
@@ -470,9 +471,55 @@ public partial class MainWindow : Window
         finally{_monitorBusy=false;}
     }
 
+    private bool _radiusPrintOpen;
+
+    private async Task<bool> AuthorizeRadiusPrintAsync()
+    {
+        if(_licenseGate is null || _localTrial is null || _paidLicense is null || _closed)return false;
+        if(!string.IsNullOrEmpty(_storedPaidCode))
+        {
+            var result=await _paidLicense.VerifyAsync(_storedPaidCode);
+            _licenseGate.SetPaid(result);
+        }
+        // A trial may print offline only AFTER a real RouterOS login has
+        // started it. Never call OnSuccessfulRouterLogin from this route.
+        return _licenseGate.Preview().Permitted;
+    }
+
+    internal async Task OpenRadiusPrintImportAsync()
+    {
+        if(_radiusPrintOpen||_isConnecting||_licenseBusy)return;
+        _radiusPrintOpen=true;
+        bool connectWasEnabled=ConnectButton.IsEnabled;
+        ConnectButton.IsEnabled=RadiusPrintButton.IsEnabled=false;
+        try
+        {
+            if(!await AuthorizeRadiusPrintAsync())
+            {
+                MessageBox.Show(this,"طباعة راديوس تحتاج ترخيصًا مفعلًا أو تجربة بدأت مسبقًا باتصال حقيقي بالراوتر.",
+                    "طباعة حضرموت راديوس",MessageBoxButton.OK,MessageBoxImage.Information);
+                return;
+            }
+            var dialog=new RadiusPlusPrintWindow(_store,AuthorizeRadiusPrintAsync){Owner=this};
+            dialog.ShowDialog();
+        }
+        catch(Exception)
+        {
+            MessageBox.Show(this,"تعذر فتح طباعة حضرموت راديوس. راجع الترخيص والقوالب المحفوظة.",
+                "طباعة حضرموت راديوس",MessageBoxButton.OK,MessageBoxImage.Warning);
+        }
+        finally
+        {
+            _radiusPrintOpen=false;
+            ConnectButton.IsEnabled=connectWasEnabled;RadiusPrintButton.IsEnabled=true;
+        }
+    }
+
+    private async void RadiusPrint_Click(object sender,RoutedEventArgs e)=>await OpenRadiusPrintImportAsync();
+
     private async void Connect_Click(object sender, RoutedEventArgs e)
     {
-        if (_isConnecting) return;
+        if (_isConnecting || _radiusPrintOpen) return;
         _isConnecting = true;
         ConnectButton.IsEnabled = false;
         LoginStatus.Text = "جارٍ التحقق من الترخيص ثم الاتصال بـ MikroTik...";
